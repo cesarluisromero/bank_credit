@@ -1,0 +1,7 @@
+spring:
+  application:
+    name: bank_credit
+  profiles:
+    active: dev
+  config:
+    import: "optional:configserver:http://localhost:8888"
