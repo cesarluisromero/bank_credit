@@ -15,7 +15,7 @@ import java.math.BigDecimal;
 @Component
 public class CreditMapper {
 
-   
+
     public Credit toDomain(CreditCreateRequestDTO req) {
         if (req == null) return null;
         Credit c = new Credit();
