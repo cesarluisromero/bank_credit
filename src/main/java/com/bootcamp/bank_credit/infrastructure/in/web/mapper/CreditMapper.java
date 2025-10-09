@@ -11,19 +11,11 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 
-/**
- * Mapper manual (sin MapStruct). No requiere plugins ni processors.
- * Mantiene el mismo patrón que usaste en otros microservicios.
- */
+
 @Component
 public class CreditMapper {
 
-    // ---------- Credit ----------
-
-    /** DTO -> Dominio (crear crédito).
-     *  - status inicial ACTIVE (createdAt lo fija el servicio)
-     *  - si outstanding viene null, se asume igual a principal
-     */
+   
     public Credit toDomain(CreditCreateRequestDTO req) {
         if (req == null) return null;
         Credit c = new Credit();

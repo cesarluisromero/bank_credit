@@ -38,6 +38,7 @@ public class CreditController {
 
     @PutMapping("/{id}/close")
     public Mono<CreditResponseDTO> close(@PathVariable String id) {
+
         return useCase.close(id).map(mapper::toResponse);
     }
 

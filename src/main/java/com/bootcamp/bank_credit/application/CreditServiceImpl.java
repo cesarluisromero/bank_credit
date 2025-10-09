@@ -5,6 +5,7 @@ import com.bootcamp.bank_credit.domain.exception.BusinessException;
 import com.bootcamp.bank_credit.domain.model.*;
 import com.bootcamp.bank_credit.domain.port.in.CreditUseCase;
 import com.bootcamp.bank_credit.domain.port.out.CreditRepositoryPort;
+import com.bootcamp.bank_credit.infrastructure.out.client.CustomerClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -19,38 +20,54 @@ import java.time.Instant;
 public class CreditServiceImpl implements CreditUseCase {
 
     private final CreditRepositoryPort repo;
+    private final CustomerClient customerClient;
 
     @Override
     public Mono<Credit> create(Credit c) {
-        c.setCreatedAt(Instant.now());
-        c.setStatus(CreditStatus.ACTIVE);
-        // Personal: un único crédito ACTIVE
-        Mono<Void> rule = (c.getCustomerType() == CustomerType.PERSONAL)
-                ? repo.existsActiveForPersonal(c.getCustomerId())
-                .flatMap(exists -> exists
-                        ? Mono.error(new BusinessException("Cliente PERSONAL ya posee un crédito ACTIVE"))
-                        : Mono.empty())
-                : Mono.empty();
+        return Mono.justOrEmpty(c)
+                .switchIfEmpty(Mono.error(new BusinessException("Body requerido")))
+                .filter(cr -> cr.getCustomerId() != null && !cr.getCustomerId().isBlank())
+                .switchIfEmpty(Mono.error(new BusinessException("customerId requerido")))
+                // 1) Verifica que el cliente exista en el MS customer
+                .flatMap(cr ->
+                        customerClient.findByDocument(cr.getCustomerId())
+                                .thenReturn(cr) // si existe seguimos
+                )
+                // 2) Defaults
+                .map(this::applyDefaults)
+                // 3) Reglas de negocio (PERSONAL solo 1 crédito ACTIVE)
+                .flatMap(this::validateBusinessRules)
+                // 4) Persistencia
+                .flatMap(repo::save);
+    }
 
-        // outstanding inicial = principal si no viene
+    private Credit applyDefaults(Credit c) {
+        if (c.getStatus() == null) c.setStatus(CreditStatus.ACTIVE);
         if (c.getOutstanding() == null) c.setOutstanding(c.getPrincipal());
+        c.setCreatedAt(Instant.now());
+        return c;
+    }
 
-        return rule.then(repo.save(c));
+    private Mono<Credit> validateBusinessRules(Credit c) {
+        if (c.getCustomerType() == CustomerType.PERSONAL) {
+            return repo.existsActiveForPersonal(c.getCustomerId())
+                    .flatMap(exists -> exists
+                            ? Mono.error(new BusinessException("Cliente PERSONAL ya posee un crédito ACTIVE"))
+                            : Mono.just(c));
+        }
+        return Mono.just(c); // ENTERPRISE sin restricción de cantidad
     }
 
     @Override public Mono<Credit> getById(String id) { return repo.findById(id); }
-
     @Override public Flux<Credit> getByCustomer(String customerId) { return repo.findByCustomerId(customerId); }
 
     @Override
     public Mono<Credit> close(String id) {
         return repo.findById(id)
                 .switchIfEmpty(Mono.error(new BusinessException("Crédito no existe")))
-                .flatMap(cr -> {
-                    if (cr.getOutstanding() != null && cr.getOutstanding().signum() == 0)
-                        return repo.changeStatus(id, CreditStatus.CLOSED);
-                    return Mono.error(new BusinessException("No puede cerrarse: outstanding > 0"));
-                });
+                .flatMap(cr -> (cr.getOutstanding() != null && cr.getOutstanding().signum() == 0)
+                        ? repo.changeStatus(id, CreditStatus.CLOSED)
+                        : Mono.error(new BusinessException("No puede cerrarse: outstanding > 0")));
     }
 
     @Override

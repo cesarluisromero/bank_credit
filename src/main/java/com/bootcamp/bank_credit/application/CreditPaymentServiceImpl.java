@@ -25,26 +25,34 @@ public class CreditPaymentServiceImpl implements CreditPaymentUseCase {
 
     @Override
     public Mono<CreditPayment> add(CreditPayment payment) {
-        if (payment.getAmount() == null || payment.getAmount().signum() <= 0)
-            return Mono.error(new BusinessException("El pago debe ser > 0"));
+        return Mono.justOrEmpty(payment)
+                .switchIfEmpty(Mono.error(new BusinessException("Body requerido")))
+                .filter(p -> p.getAmount() != null && p.getAmount().signum() > 0)
+                .switchIfEmpty(Mono.error(new BusinessException("El pago debe ser > 0")))
+                .map(p -> { p.setTimestamp(Instant.now()); return p; })
+                .flatMap(p ->
+                        creditRepo.findById(p.getCreditId())
+                                .switchIfEmpty(Mono.error(new BusinessException("Crédito no existe")))
+                                .flatMap(c -> {
+                                    if (c.getStatus() != CreditStatus.ACTIVE)
+                                        return Mono.error(new BusinessException("Crédito no está ACTIVE"));
 
-        payment.setTimestamp(Instant.now());
+                                    BigDecimal newOutstanding =
+                                            nz(c.getOutstanding()).subtract(p.getAmount());
+                                    if (newOutstanding.signum() < 0) newOutstanding = BigDecimal.ZERO;
 
-        return creditRepo.findById(payment.getCreditId())
-                .switchIfEmpty(Mono.error(new BusinessException("Crédito no existe")))
-                .flatMap(c -> {
-                    if (c.getStatus() != CreditStatus.ACTIVE)
-                        return Mono.error(new BusinessException("Crédito no está ACTIVE"));
+                                    c.setOutstanding(newOutstanding);
 
-                    BigDecimal newOutstanding = c.getOutstanding().subtract(payment.getAmount());
-                    if (newOutstanding.signum() < 0) newOutstanding = BigDecimal.ZERO; // no negativo
+                                    // Persistimos pago y luego crédito actualizado
+                                    return payRepo.save(p)
+                                            .then(creditRepo.save(c))
+                                            .thenReturn(p);
+                                })
+                );
+    }
 
-                    c.setOutstanding(newOutstanding);
-                    // Persistir: primero pago, luego credit actualizado (o viceversa según preferencia)
-                    return payRepo.save(payment)
-                            .then(creditRepo.save(c))
-                            .thenReturn(payment);
-                });
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
     }
 
     @Override
